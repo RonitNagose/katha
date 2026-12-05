@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { DashboardLayout } from '../../components/dashboard/DashboardLayout';
 import { Toast, type ToastMessage } from '../../components/ui/Toast';
 import { useGalleryStore } from '../../context/GalleryStoreContext';
+import { isR2Enabled } from '../../services/r2StorageService';
 import {
   DEFAULT_BACKEND_CONFIG,
   isSupabaseConfigured,
@@ -127,8 +128,7 @@ export const SettingsPage: React.FC = () => {
 
           <p className="text-xs text-[#737373] leading-relaxed">
             Authentication, PostgreSQL persistence, Row Level Security, and server-side
-            client selection validation are powered by Supabase. Binary media storage
-            via Cloudflare R2 will be connected in the next milestone.
+            client selection validation are powered by Supabase.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-2">
@@ -142,10 +142,12 @@ export const SettingsPage: React.FC = () => {
             </div>
             <div className="p-3.5 bg-[#F7F7F7] border border-[#E5E5E5] rounded-sm">
               <p className="text-[10px] uppercase tracking-wider text-[#737373]">
-                Object Storage Status
+                Cloudflare R2 Storage
               </p>
               <p className="mt-1 font-mono text-[#111111]">
-                Metadata-only (R2 pending)
+                {isR2Enabled()
+                  ? `Active (${DEFAULT_BACKEND_CONFIG.r2PublicCdnUrl})`
+                  : 'Metadata-only (set VITE_R2_ENABLED=true)'}
               </p>
             </div>
           </div>

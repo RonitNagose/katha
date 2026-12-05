@@ -97,9 +97,10 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({
         className="relative w-full overflow-hidden cursor-pointer"
       >
         <img
-          src={photo.url}
+          src={photo.thumbUrl || photo.url}
           alt={photo.filename}
           loading="lazy"
+          decoding="async"
           draggable={false}
           className="w-full h-auto block object-cover transition-transform duration-500 ease-out group-hover:scale-[1.015]"
         />

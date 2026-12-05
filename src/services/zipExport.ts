@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import { downloadZip } from 'client-zip';
 import type { Folder, Photo } from '../types/gallery';
 
 function triggerBlobDownload(blob: Blob, filename: string) {
@@ -12,14 +12,47 @@ function triggerBlobDownload(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
+async function streamZipToDiskOrDownload(
+  zipResponse: Response,
+  suggestedName: string,
+): Promise<void> {
+  const pickerWindow = window as Window & {
+    showSaveFilePicker?: (opts: {
+      suggestedName: string;
+      types?: Array<{ description: string; accept: Record<string, string[]> }>;
+    }) => Promise<{
+      createWritable: () => Promise<WritableStream<Uint8Array>>;
+    }>;
+  };
+
+  if (typeof pickerWindow.showSaveFilePicker === 'function' && zipResponse.body) {
+    try {
+      const handle = await pickerWindow.showSaveFilePicker({
+        suggestedName,
+        types: [{ description: 'ZIP Archive', accept: { 'application/zip': ['.zip'] } }],
+      });
+      const writable = await handle.createWritable();
+      await zipResponse.body.pipeTo(writable);
+      return;
+    } catch (err) {
+      if ((err as DOMException)?.name === 'AbortError') return;
+      // Fallback to standard download if file picker fails
+    }
+  }
+
+  const blob = await zipResponse.blob();
+  triggerBlobDownload(blob, suggestedName);
+}
+
 export async function downloadSinglePhoto(photo: Photo): Promise<void> {
   const response = await fetch(photo.url);
+  if (!response.ok) throw new Error(`Failed to fetch ${photo.filename}`);
   const blob = await response.blob();
   triggerBlobDownload(blob, photo.filename);
 }
 
 /**
- * Exports a single folder's selected photos as a real .zip file.
+ * Streams a single folder's selected photos into a .zip archive without buffering all files in RAM.
  */
 export async function exportFolderSelectionsAsZip(
   coupleName: string,
@@ -28,18 +61,9 @@ export async function exportFolderSelectionsAsZip(
 ): Promise<void> {
   if (selectedPhotos.length === 0) return;
 
-  const zip = new JSZip();
   const safeCouple = coupleName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
   const safeFolder = folder.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  const root = zip.folder(folder.name) ?? zip;
-
-  await Promise.all(
-    selectedPhotos.map(async (photo) => {
-      const response = await fetch(photo.url);
-      const blob = await response.blob();
-      root.file(photo.filename, blob);
-    }),
-  );
+  const filename = `${safeCouple}-${safeFolder}-selections.zip`;
 
   const manifest = [
     `KATHA — Client Photo Selection Manifest`,
@@ -49,14 +73,31 @@ export async function exportFolderSelectionsAsZip(
     ``,
     ...selectedPhotos.map((p, idx) => `${idx + 1}. ${p.filename}`),
   ].join('\n');
-  zip.file('selection-manifest.txt', manifest);
 
-  const content = await zip.generateAsync({ type: 'blob' });
-  triggerBlobDownload(content, `${safeCouple}-${safeFolder}-selections.zip`);
+  async function* entries() {
+    yield {
+      name: 'selection-manifest.txt',
+      lastModified: new Date(),
+      input: manifest,
+    };
+
+    for (const photo of selectedPhotos) {
+      const response = await fetch(photo.url);
+      if (!response.ok) continue;
+      yield {
+        name: `${folder.name}/${photo.filename}`,
+        lastModified: new Date(photo.uploadedAt),
+        input: response,
+      };
+    }
+  }
+
+  const zipResponse = downloadZip(entries());
+  await streamZipToDiskOrDownload(zipResponse, filename);
 }
 
 /**
- * Exports all selected photos across every folder organized into subfolders.
+ * Streams all selected photos across every folder organized into subfolders.
  */
 export async function exportAllSelectionsAsZip(
   coupleName: string,
@@ -65,18 +106,9 @@ export async function exportAllSelectionsAsZip(
 ): Promise<void> {
   if (selectedPhotos.length === 0) return;
 
-  const zip = new JSZip();
   const safeCouple = coupleName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const filename = `${safeCouple}-all-selections.zip`;
   const folderMap = new Map(folders.map((f) => [f.id, f.name]));
-
-  await Promise.all(
-    selectedPhotos.map(async (photo) => {
-      const folderName = folderMap.get(photo.folderId) ?? 'Uncategorized';
-      const response = await fetch(photo.url);
-      const blob = await response.blob();
-      zip.file(`${folderName}/${photo.filename}`, blob);
-    }),
-  );
 
   const summaryLines = folders.map((f) => {
     const count = selectedPhotos.filter((p) => p.folderId === f.id).length;
@@ -91,8 +123,26 @@ export async function exportAllSelectionsAsZip(
     `Folder Breakdown:`,
     ...summaryLines,
   ].join('\n');
-  zip.file('selection-summary.txt', manifest);
 
-  const content = await zip.generateAsync({ type: 'blob' });
-  triggerBlobDownload(content, `${safeCouple}-all-selections.zip`);
+  async function* entries() {
+    yield {
+      name: 'selection-summary.txt',
+      lastModified: new Date(),
+      input: manifest,
+    };
+
+    for (const photo of selectedPhotos) {
+      const folderName = folderMap.get(photo.folderId) ?? 'Uncategorized';
+      const response = await fetch(photo.url);
+      if (!response.ok) continue;
+      yield {
+        name: `${folderName}/${photo.filename}`,
+        lastModified: new Date(photo.uploadedAt),
+        input: response,
+      };
+    }
+  }
+
+  const zipResponse = downloadZip(entries());
+  await streamZipToDiskOrDownload(zipResponse, filename);
 }

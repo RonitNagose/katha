@@ -66,7 +66,7 @@ export interface CustomerGalleryResponse {
 
 export interface VerifyAccessResponse {
   ok: boolean;
-  code?: 'NOT_FOUND' | 'UNAVAILABLE' | 'EXPIRED' | 'INVALID_PASSWORD';
+  code?: 'NOT_FOUND' | 'UNAVAILABLE' | 'EXPIRED' | 'INVALID_PASSWORD' | 'TOO_MANY_ATTEMPTS';
   accessToken?: string | null;
   gallery?: CustomerGalleryResponse;
   coupleName?: string;
@@ -95,7 +95,7 @@ export interface IGalleryRepository {
   // Photographer dashboard queries (lazy — no bulk photo download at boot)
   listPhotographerWeddingSummaries(): Promise<WeddingSummaryRecord[]>;
   listPhotographerFolderSummaries(weddingId: string): Promise<DerivedFolderStats[]>;
-  listFolderPhotos(folderId: string): Promise<Photo[]>;
+  listFolderPhotos(folderId: string, limit?: number, offset?: number): Promise<Photo[]>;
   listWeddingSelectedPhotos(weddingId: string): Promise<Photo[]>;
 
   // Wedding CRUD
@@ -124,10 +124,14 @@ export interface IGalleryRepository {
     items: Array<{
       filename: string;
       url: string;
+      thumbUrl?: string;
+      displayUrl?: string;
       sizeBytes: number;
       width: number;
       height: number;
       r2ObjectKey?: string;
+      r2ThumbKey?: string;
+      r2DisplayKey?: string;
     }>,
   ): Promise<Photo[]>;
   deletePhotos(photoIds: string[]): Promise<void>;
@@ -205,6 +209,7 @@ function mapRpcWedding(
     description: raw.description ? String(raw.description) : undefined,
     coverImage: String(raw.coverImage),
     status: raw.status as GalleryStatus,
+    isPublicShowcase: Boolean(raw.isPublicShowcase),
     passwordProtected: Boolean(raw.passwordProtected),
     expiryDate: raw.expiryDate ? String(raw.expiryDate) : undefined,
     selectionSettings: {
@@ -233,6 +238,7 @@ function mapWeddingRow(
     description: string | null;
     cover_image: string;
     status: GalleryStatus;
+    is_public_showcase: boolean;
     password_protected: boolean;
     expiry_date: string | null;
     selection_mode: SelectionMode;
@@ -257,6 +263,7 @@ function mapWeddingRow(
     description: row.description ?? undefined,
     coverImage: row.cover_image,
     status: row.status,
+    isPublicShowcase: row.is_public_showcase,
     passwordProtected: row.password_protected,
     expiryDate: row.expiry_date ?? undefined,
     selectionSettings: {
@@ -280,7 +287,7 @@ function assertEnvValid() {
 }
 
 const WEDDING_PUBLIC_COLUMNS =
-  'id, photographer_id, slug, couple_name, client_email, client_phone, wedding_date, location, description, cover_image, status, password_protected, expiry_date, selection_mode, overall_limit, allow_editing_after_submit, submission_status, submitted_at, last_updated_at, created_at';
+  'id, photographer_id, slug, couple_name, client_email, client_phone, wedding_date, location, description, cover_image, status, is_public_showcase, password_protected, expiry_date, selection_mode, overall_limit, allow_editing_after_submit, submission_status, submitted_at, last_updated_at, created_at';
 
 export const supabaseGalleryRepository: IGalleryRepository = {
   async getPhotographerProfile(userId, fallbackEmail) {
@@ -399,21 +406,25 @@ export const supabaseGalleryRepository: IGalleryRepository = {
     });
   },
 
-  async listFolderPhotos(folderId) {
+  async listFolderPhotos(folderId, limit = 120, offset = 0) {
     assertEnvValid();
     const { data: photoRows, error } = await supabase
       .from('photos')
-      .select('id, wedding_id, folder_id, filename, url, r2_object_key, size_bytes, width, height, uploaded_at')
+      .select('id, wedding_id, folder_id, filename, url, thumb_url, display_url, r2_object_key, r2_thumb_key, r2_display_key, size_bytes, width, height, uploaded_at')
       .eq('folder_id', folderId)
-      .order('uploaded_at', { ascending: false });
+      .order('uploaded_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(offset, offset + limit - 1);
 
     if (error) throw new Error(error.message);
     if (!photoRows || photoRows.length === 0) return [];
 
+    const photoIds = photoRows.map((p) => p.id);
     const { data: selectionRows, error: selErr } = await supabase
       .from('photo_selections')
       .select('photo_id, selected_at')
-      .eq('folder_id', folderId);
+      .eq('folder_id', folderId)
+      .in('photo_id', photoIds);
 
     if (selErr) throw new Error(selErr.message);
 
@@ -427,7 +438,11 @@ export const supabaseGalleryRepository: IGalleryRepository = {
       folderId: p.folder_id,
       filename: p.filename,
       url: p.url,
+      thumbUrl: p.thumb_url ?? undefined,
+      displayUrl: p.display_url ?? undefined,
       r2ObjectKey: p.r2_object_key ?? undefined,
+      r2ThumbKey: p.r2_thumb_key ?? undefined,
+      r2DisplayKey: p.r2_display_key ?? undefined,
       sizeBytes: Number(p.size_bytes),
       width: p.width,
       height: p.height,
@@ -451,7 +466,7 @@ export const supabaseGalleryRepository: IGalleryRepository = {
     const ids = selectionRows.map((s) => s.photo_id);
     const { data: photoRows, error: photoErr } = await supabase
       .from('photos')
-      .select('id, wedding_id, folder_id, filename, url, r2_object_key, size_bytes, width, height, uploaded_at')
+      .select('id, wedding_id, folder_id, filename, url, thumb_url, display_url, r2_object_key, r2_thumb_key, r2_display_key, size_bytes, width, height, uploaded_at')
       .in('id', ids);
 
     if (photoErr) throw new Error(photoErr.message);
@@ -463,7 +478,11 @@ export const supabaseGalleryRepository: IGalleryRepository = {
       folderId: p.folder_id,
       filename: p.filename,
       url: p.url,
+      thumbUrl: p.thumb_url ?? undefined,
+      displayUrl: p.display_url ?? undefined,
       r2ObjectKey: p.r2_object_key ?? undefined,
+      r2ThumbKey: p.r2_thumb_key ?? undefined,
+      r2DisplayKey: p.r2_display_key ?? undefined,
       sizeBytes: Number(p.size_bytes),
       width: p.width,
       height: p.height,
@@ -559,6 +578,9 @@ export const supabaseGalleryRepository: IGalleryRepository = {
     if (patch.description !== undefined) updatePayload.description = patch.description || null;
     if (patch.coverImage !== undefined) updatePayload.cover_image = patch.coverImage;
     if (patch.status !== undefined) updatePayload.status = patch.status;
+    if (patch.isPublicShowcase !== undefined) {
+      updatePayload.is_public_showcase = patch.isPublicShowcase;
+    }
     if ('expiryDate' in patch) updatePayload.expiry_date = patch.expiryDate || null;
 
     const { data, error } = await supabase
@@ -703,7 +725,11 @@ export const supabaseGalleryRepository: IGalleryRepository = {
       folder_id: folderId,
       filename: item.filename,
       url: item.url,
+      thumb_url: item.thumbUrl ?? null,
+      display_url: item.displayUrl ?? null,
       r2_object_key: item.r2ObjectKey ?? `${weddingId}/${folderId}/${item.filename}`,
+      r2_thumb_key: item.r2ThumbKey ?? null,
+      r2_display_key: item.r2DisplayKey ?? null,
       size_bytes: item.sizeBytes,
       width: item.width,
       height: item.height,
@@ -712,7 +738,7 @@ export const supabaseGalleryRepository: IGalleryRepository = {
     const { data, error } = await supabase
       .from('photos')
       .insert(rows)
-      .select('id, wedding_id, folder_id, filename, url, r2_object_key, size_bytes, width, height, uploaded_at');
+      .select('id, wedding_id, folder_id, filename, url, thumb_url, display_url, r2_object_key, r2_thumb_key, r2_display_key, size_bytes, width, height, uploaded_at');
 
     if (error) throw new Error(error.message);
 
@@ -727,7 +753,11 @@ export const supabaseGalleryRepository: IGalleryRepository = {
       folderId: p.folder_id,
       filename: p.filename,
       url: p.url,
+      thumbUrl: p.thumb_url ?? undefined,
+      displayUrl: p.display_url ?? undefined,
       r2ObjectKey: p.r2_object_key ?? undefined,
+      r2ThumbKey: p.r2_thumb_key ?? undefined,
+      r2DisplayKey: p.r2_display_key ?? undefined,
       sizeBytes: Number(p.size_bytes),
       width: p.width,
       height: p.height,

@@ -9,6 +9,11 @@ import React, {
 import { DEFAULT_PHOTOGRAPHER } from '../data/mockWeddings';
 import { supabase } from '../lib/supabase';
 import {
+  appendGalleryTokenToMediaUrl,
+  deleteR2Objects,
+  isR2Enabled,
+} from '../services/r2StorageService';
+import {
   getStoredGalleryToken,
   setStoredGalleryToken,
   supabaseGalleryRepository,
@@ -34,6 +39,7 @@ interface GalleryStoreContextValue {
   // Auth state (Supabase Auth)
   authLoading: boolean;
   isAuthenticated: boolean;
+  passwordRecoveryPending: boolean;
   authUserId: string | null;
   photographer: PhotographerProfile;
   signIn: (email: string, password: string) => Promise<{ error?: string }>;
@@ -44,6 +50,7 @@ interface GalleryStoreContextValue {
     photographerName?: string;
   }) => Promise<{ error?: string }>;
   resetPassword: (email: string) => Promise<{ error?: string }>;
+  updateRecoveredPassword: (newPassword: string) => Promise<{ error?: string }>;
   logout: () => Promise<void>;
   updatePhotographer: (
     patch: Partial<Pick<PhotographerProfile, 'studioName' | 'photographerName' | 'email'>>,
@@ -58,7 +65,10 @@ interface GalleryStoreContextValue {
   selectedPhotosByWedding: Record<string, Photo[]>;
   refreshPhotographerWeddings: () => Promise<void>;
   loadWeddingFolders: (weddingId: string) => Promise<DerivedFolderStats[]>;
-  loadFolderPhotos: (folderId: string) => Promise<Photo[]>;
+  loadFolderPhotos: (
+    folderId: string,
+    options?: { limit?: number; offset?: number; append?: boolean },
+  ) => Promise<Photo[]>;
   loadWeddingSelectedPhotos: (weddingId: string) => Promise<Photo[]>;
 
   // Selectors
@@ -96,10 +106,14 @@ interface GalleryStoreContextValue {
     newPhotos: Array<{
       filename: string;
       url: string;
+      thumbUrl?: string;
+      displayUrl?: string;
       sizeBytes: number;
       width: number;
       height: number;
       r2ObjectKey?: string;
+      r2ThumbKey?: string;
+      r2DisplayKey?: string;
     }>,
   ) => Promise<Photo[]>;
   deletePhotos: (weddingId: string, folderId: string, photoIds: string[]) => Promise<void>;
@@ -112,6 +126,8 @@ interface GalleryStoreContextValue {
     slug: string,
     weddingId: string,
     folderId: string,
+    limit?: number,
+    offset?: number,
   ) => Promise<Photo[]>;
   loadCustomerSelectedPhotos: (slug: string, weddingId: string) => Promise<Photo[]>;
   customerSetPhotoSelection: (
@@ -140,6 +156,7 @@ export const GalleryStoreProvider: React.FC<GalleryStoreProviderProps> = ({
 }) => {
   const [authLoading, setAuthLoading] = useState(true);
   const [authUserId, setAuthUserId] = useState<string | null>(null);
+  const [passwordRecoveryPending, setPasswordRecoveryPending] = useState(false);
   const [photographer, setPhotographer] = useState<PhotographerProfile>(
     DEFAULT_PHOTOGRAPHER,
   );
@@ -203,8 +220,11 @@ export const GalleryStoreProvider: React.FC<GalleryStoreProviderProps> = ({
       });
 
     const { data: listener } = supabase.auth.onAuthStateChange(
-      async (_event, session) => {
+      async (event, session) => {
         if (!mounted) return;
+        if (event === 'PASSWORD_RECOVERY') {
+          setPasswordRecoveryPending(true);
+        }
         const user = session?.user ?? null;
         if (user) {
           await hydrateAuthenticatedUser(user.id, user.email ?? undefined);
@@ -300,6 +320,13 @@ export const GalleryStoreProvider: React.FC<GalleryStoreProviderProps> = ({
     return {};
   }, []);
 
+  const updateRecoveredPassword = useCallback(async (newPassword: string) => {
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) return { error: error.message };
+    setPasswordRecoveryPending(false);
+    return {};
+  }, []);
+
   const logout = useCallback(async () => {
     await supabase.auth.signOut();
     setAuthUserId(null);
@@ -362,9 +389,24 @@ export const GalleryStoreProvider: React.FC<GalleryStoreProviderProps> = ({
   );
 
   const loadFolderPhotos = useCallback(
-    async (folderId: string) => {
-      const loaded = await repository.listFolderPhotos(folderId);
-      setPhotosByFolder((prev) => ({ ...prev, [folderId]: loaded }));
+    async (
+      folderId: string,
+      options?: { limit?: number; offset?: number; append?: boolean },
+    ) => {
+      const limit = options?.limit ?? 120;
+      const offset = options?.offset ?? 0;
+      const loaded = await repository.listFolderPhotos(folderId, limit, offset);
+      setPhotosByFolder((prev) => {
+        if (!options?.append) {
+          return { ...prev, [folderId]: loaded };
+        }
+        const existing = prev[folderId] ?? [];
+        const seen = new Set(existing.map((p) => p.id));
+        return {
+          ...prev,
+          [folderId]: [...existing, ...loaded.filter((p) => !seen.has(p.id))],
+        };
+      });
       return loaded;
     },
     [repository],
@@ -505,6 +547,23 @@ export const GalleryStoreProvider: React.FC<GalleryStoreProviderProps> = ({
 
   const deleteWedding = useCallback(
     async (weddingId: string) => {
+      if (isR2Enabled()) {
+        try {
+          const stats = await repository.listPhotographerFolderSummaries(weddingId);
+          const keys: string[] = [];
+          for (const fs of stats) {
+            const folderPhotos = await repository.listFolderPhotos(fs.folder.id, 500, 0);
+            folderPhotos.forEach((p) => {
+              if (p.r2ObjectKey) keys.push(p.r2ObjectKey);
+              if (p.r2ThumbKey) keys.push(p.r2ThumbKey);
+              if (p.r2DisplayKey) keys.push(p.r2DisplayKey);
+            });
+          }
+          if (keys.length > 0) await deleteR2Objects(weddingId, keys);
+        } catch {
+          // Non-blocking R2 cleanup
+        }
+      }
       await repository.deleteWedding(weddingId);
       setWeddingSummaries((prev) => prev.filter((s) => s.wedding.id !== weddingId));
       setFolderStatsByWedding((prev) => {
@@ -566,6 +625,20 @@ export const GalleryStoreProvider: React.FC<GalleryStoreProviderProps> = ({
 
   const deleteFolder = useCallback(
     async (weddingId: string, folderId: string) => {
+      if (isR2Enabled()) {
+        try {
+          const folderPhotos = await repository.listFolderPhotos(folderId, 500, 0);
+          const keys: string[] = [];
+          folderPhotos.forEach((p) => {
+            if (p.r2ObjectKey) keys.push(p.r2ObjectKey);
+            if (p.r2ThumbKey) keys.push(p.r2ThumbKey);
+            if (p.r2DisplayKey) keys.push(p.r2DisplayKey);
+          });
+          if (keys.length > 0) await deleteR2Objects(weddingId, keys);
+        } catch {
+          // Non-blocking R2 cleanup
+        }
+      }
       await repository.deleteFolder(folderId);
       setPhotosByFolder((prev) => {
         const next = { ...prev };
@@ -629,10 +702,14 @@ export const GalleryStoreProvider: React.FC<GalleryStoreProviderProps> = ({
       newPhotos: Array<{
         filename: string;
         url: string;
+        thumbUrl?: string;
+        displayUrl?: string;
         sizeBytes: number;
         width: number;
         height: number;
         r2ObjectKey?: string;
+        r2ThumbKey?: string;
+        r2DisplayKey?: string;
       }>,
     ) => {
       const created = await repository.addPhotosMetadata(weddingId, folderId, newPhotos);
@@ -651,8 +728,20 @@ export const GalleryStoreProvider: React.FC<GalleryStoreProviderProps> = ({
 
   const deletePhotos = useCallback(
     async (weddingId: string, folderId: string, photoIds: string[]) => {
-      await repository.deletePhotos(photoIds);
       const idSet = new Set(photoIds);
+      if (isR2Enabled()) {
+        const targetPhotos = (photosByFolder[folderId] ?? []).filter((p) =>
+          idSet.has(p.id),
+        );
+        const keys: string[] = [];
+        targetPhotos.forEach((p) => {
+          if (p.r2ObjectKey) keys.push(p.r2ObjectKey);
+          if (p.r2ThumbKey) keys.push(p.r2ThumbKey);
+          if (p.r2DisplayKey) keys.push(p.r2DisplayKey);
+        });
+        if (keys.length > 0) await deleteR2Objects(weddingId, keys);
+      }
+      await repository.deletePhotos(photoIds);
       setPhotosByFolder((prev) => ({
         ...prev,
         [folderId]: (prev[folderId] ?? []).filter((p) => !idSet.has(p.id)),
@@ -662,7 +751,7 @@ export const GalleryStoreProvider: React.FC<GalleryStoreProviderProps> = ({
         refreshPhotographerWeddings(),
       ]);
     },
-    [loadWeddingFolders, refreshPhotographerWeddings, repository],
+    [loadWeddingFolders, photosByFolder, refreshPhotographerWeddings, repository],
   );
 
   // Public & Customer Gallery methods
@@ -688,18 +777,48 @@ export const GalleryStoreProvider: React.FC<GalleryStoreProviderProps> = ({
   );
 
   const loadCustomerFolderPhotos = useCallback(
-    (slug: string, weddingId: string, folderId: string) =>
-      repository.getCustomerFolderPhotos(
+    async (
+      slug: string,
+      weddingId: string,
+      folderId: string,
+      limit = 120,
+      offset = 0,
+    ) => {
+      const token = getStoredGalleryToken(slug);
+      const list = await repository.getCustomerFolderPhotos(
         weddingId,
         folderId,
-        getStoredGalleryToken(slug),
-      ),
+        token,
+        limit,
+        offset,
+      );
+      if (!token) return list;
+      return list.map((p) => ({
+        ...p,
+        url: appendGalleryTokenToMediaUrl(p.url, token),
+        thumbUrl: p.thumbUrl ? appendGalleryTokenToMediaUrl(p.thumbUrl, token) : undefined,
+        displayUrl: p.displayUrl
+          ? appendGalleryTokenToMediaUrl(p.displayUrl, token)
+          : undefined,
+      }));
+    },
     [repository],
   );
 
   const loadCustomerSelectedPhotos = useCallback(
-    (slug: string, weddingId: string) =>
-      repository.getCustomerSelectedPhotos(weddingId, getStoredGalleryToken(slug)),
+    async (slug: string, weddingId: string) => {
+      const token = getStoredGalleryToken(slug);
+      const list = await repository.getCustomerSelectedPhotos(weddingId, token);
+      if (!token) return list;
+      return list.map((p) => ({
+        ...p,
+        url: appendGalleryTokenToMediaUrl(p.url, token),
+        thumbUrl: p.thumbUrl ? appendGalleryTokenToMediaUrl(p.thumbUrl, token) : undefined,
+        displayUrl: p.displayUrl
+          ? appendGalleryTokenToMediaUrl(p.displayUrl, token)
+          : undefined,
+      }));
+    },
     [repository],
   );
 
@@ -722,8 +841,20 @@ export const GalleryStoreProvider: React.FC<GalleryStoreProviderProps> = ({
   );
 
   const customerSubmitSelections = useCallback(
-    (slug: string, weddingId: string) =>
-      repository.submitCustomerSelections(weddingId, getStoredGalleryToken(slug)),
+    async (slug: string, weddingId: string) => {
+      const res = await repository.submitCustomerSelections(
+        weddingId,
+        getStoredGalleryToken(slug),
+      );
+      if (res.ok && import.meta.env.VITE_NOTIFICATIONS_ENABLED === 'true') {
+        void supabase.functions
+          .invoke('notify-selection-submitted', { body: { weddingId } })
+          .catch(() => {
+            // Non-blocking notification
+          });
+      }
+      return res;
+    },
     [repository],
   );
 
@@ -732,11 +863,13 @@ export const GalleryStoreProvider: React.FC<GalleryStoreProviderProps> = ({
       value={{
         authLoading,
         isAuthenticated: Boolean(authUserId),
+        passwordRecoveryPending,
         authUserId,
         photographer,
         signIn,
         signUp,
         resetPassword,
+        updateRecoveredPassword,
         logout,
         updatePhotographer,
         dashboardLoading,

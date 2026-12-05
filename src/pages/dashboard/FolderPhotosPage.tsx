@@ -38,7 +38,10 @@ export const FolderPhotosPage: React.FC = () => {
     deletePhotos,
   } = useGalleryStore();
 
+  const PAGE_SIZE = 120;
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [selectionFilter, setSelectionFilter] = useState<'all' | 'selected' | 'unselected'>('all');
   const [search, setSearch] = useState('');
@@ -54,7 +57,13 @@ export const FolderPhotosPage: React.FC = () => {
     if (!id || !folderId) return;
     let active = true;
     setLoading(true);
-    Promise.all([loadWeddingFolders(id), loadFolderPhotos(folderId)])
+    Promise.all([
+      loadWeddingFolders(id),
+      loadFolderPhotos(folderId, { limit: PAGE_SIZE, offset: 0, append: false }),
+    ])
+      .then(([, loadedPhotos]) => {
+        if (active) setHasMore(loadedPhotos.length === PAGE_SIZE);
+      })
       .catch((err) => {
         if (active) {
           setToast({
@@ -71,6 +80,27 @@ export const FolderPhotosPage: React.FC = () => {
       active = false;
     };
   }, [folderId, id, loadFolderPhotos, loadWeddingFolders]);
+
+  const handleLoadMore = async () => {
+    if (!folderId || loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const next = await loadFolderPhotos(folderId, {
+        limit: PAGE_SIZE,
+        offset: rawPhotos.length,
+        append: true,
+      });
+      setHasMore(next.length === PAGE_SIZE);
+    } catch (err) {
+      setToast({
+        id: Date.now(),
+        text: err instanceof Error ? err.message : 'Unable to load more photos.',
+        tone: 'outline',
+      });
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const wedding = id ? getWeddingById(id) : undefined;
   const folder = wedding
@@ -376,8 +406,10 @@ export const FolderPhotosPage: React.FC = () => {
                       className="block w-full h-full"
                     >
                       <img
-                        src={photo.url}
+                        src={photo.thumbUrl || photo.url}
                         alt={photo.filename}
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500"
                       />
                     </button>
@@ -477,8 +509,9 @@ export const FolderPhotosPage: React.FC = () => {
                           className="flex items-center gap-3 text-left group"
                         >
                           <img
-                            src={photo.url}
+                            src={photo.thumbUrl || photo.url}
                             alt={photo.filename}
+                            loading="lazy"
                             className="w-12 h-9 object-cover rounded-sm border border-[#E5E5E5]"
                           />
                           <span className="font-mono text-[#111111] group-hover:underline">
@@ -528,6 +561,19 @@ export const FolderPhotosPage: React.FC = () => {
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {hasMore && !loading && (
+          <div className="pt-4 flex justify-center">
+            <button
+              type="button"
+              disabled={loadingMore}
+              onClick={() => void handleLoadMore()}
+              className="px-6 py-2.5 border border-[#111111] bg-white hover:bg-[#F7F7F7] text-xs tracking-[0.16em] uppercase rounded-sm disabled:opacity-50"
+            >
+              {loadingMore ? 'Loading More...' : 'Load More Photographs'}
+            </button>
           </div>
         )}
       </div>

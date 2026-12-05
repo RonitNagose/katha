@@ -107,9 +107,11 @@ function createInMemorySupabaseRepo(db: MockDatabase): IGalleryRepository {
       if (!w || w.photographerId !== db.currentUserId) throw new Error('FORBIDDEN');
       return computeWeddingStats(weddingId).folderStats;
     },
-    async listFolderPhotos(folderId) {
+    async listFolderPhotos(folderId, limit = 120, offset = 0) {
       db.listFolderPhotosCalls.push(folderId);
-      return db.photos.filter((p) => p.folderId === folderId);
+      return db.photos
+        .filter((p) => p.folderId === folderId)
+        .slice(offset, offset + limit);
     },
     async listWeddingSelectedPhotos(weddingId) {
       return db.photos.filter((p) => p.weddingId === weddingId && p.selected);
@@ -144,6 +146,7 @@ function createInMemorySupabaseRepo(db: MockDatabase): IGalleryRepository {
         description: input.description,
         coverImage: input.coverImage,
         status: 'active',
+        isPublicShowcase: false,
         passwordProtected: Boolean(input.galleryPassword?.trim()),
         passwordPlain: input.galleryPassword?.trim() || undefined,
         expiryDate: input.expiryDate,
@@ -256,7 +259,7 @@ function createInMemorySupabaseRepo(db: MockDatabase): IGalleryRepository {
     },
     async listPublicShowcaseGalleries(): Promise<ShowcaseGalleryRecord[]> {
       return db.weddings
-        .filter((w) => w.status === 'active')
+        .filter((w) => w.status === 'active' && Boolean(w.isPublicShowcase))
         .map((w) => ({
           id: w.id,
           slug: w.slug,
@@ -316,8 +319,10 @@ function createInMemorySupabaseRepo(db: MockDatabase): IGalleryRepository {
       const gallery = await this.getCustomerGallery(slug, token);
       return { ok: true, accessToken: token, gallery };
     },
-    async getCustomerFolderPhotos(_weddingId, folderId) {
-      return db.photos.filter((p) => p.folderId === folderId);
+    async getCustomerFolderPhotos(_weddingId, folderId, _token, limit = 120, offset = 0) {
+      return db.photos
+        .filter((p) => p.folderId === folderId)
+        .slice(offset, offset + limit);
     },
     async getCustomerSelectedPhotos(weddingId) {
       return db.photos.filter((p) => p.weddingId === weddingId && p.selected);
@@ -405,6 +410,7 @@ function createSeededDb(currentUserId: string | null = 'photog-1'): MockDatabase
     weddings: INITIAL_WEDDINGS.map((w) => ({
       ...structuredClone(w),
       photographerId: 'photog-1',
+      isPublicShowcase: true,
       passwordPlain: w.passwordProtected ? w.galleryPassword : undefined,
     })),
     folders: INITIAL_FOLDERS.map((f) => ({
@@ -484,11 +490,24 @@ function mockSupabaseAuth(db: MockDatabase) {
     error: null,
   } as never);
 
+  vi.spyOn(supabase.auth, 'updateUser').mockResolvedValue({
+    data: { user: { id: 'photog-1', email: 'aarav@kathaarchives.in' } },
+    error: null,
+  } as never);
+
   vi.spyOn(supabase.auth, 'signOut').mockImplementation(async () => {
     db.currentUserId = null;
     authCallback?.('SIGNED_OUT', null);
     return { error: null } as never;
   });
+
+  return {
+    triggerRecovery: () => {
+      authCallback?.('PASSWORD_RECOVERY', {
+        user: { id: 'photog-1', email: 'aarav@kathaarchives.in' },
+      });
+    },
+  };
 }
 
 function renderWithApp(initialEntries: string[], repo: IGalleryRepository) {
@@ -870,5 +889,111 @@ describe('Selection limit pure logic & PhotoCard interaction rules', () => {
     });
     expect(onOpenViewer).toHaveBeenCalledWith(photo.id);
     vi.useRealTimers();
+  });
+});
+
+describe('Production Hardening: Showcase Isolation, Rate Limiting, Recovery & Pagination', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.sessionStorage.clear();
+  });
+
+  it('keeps newly created client weddings private from the public showcase', async () => {
+    const db = createSeededDb('photog-1');
+    const repo = createInMemorySupabaseRepo(db);
+
+    const created = await repo.createWedding('photog-1', {
+      coupleName: 'Private Couple',
+      weddingDate: '2026-12-20',
+      coverImage: '/images/wedding-1.jpg',
+    });
+
+    expect(created.isPublicShowcase).toBe(false);
+    const showcase = await repo.listPublicShowcaseGalleries();
+    expect(showcase.some((w) => w.id === created.id)).toBe(false);
+  });
+
+  it('shows rate-limit message when verifyGalleryAccess returns TOO_MANY_ATTEMPTS', async () => {
+    const db = createSeededDb(null);
+    mockSupabaseAuth(db);
+    const repo = createInMemorySupabaseRepo(db);
+    vi.spyOn(repo, 'verifyGalleryAccess').mockResolvedValue({
+      ok: false,
+      code: 'TOO_MANY_ATTEMPTS',
+    });
+
+    renderWithApp(['/gallery/aman-and-sneha'], repo);
+    expect(await screen.findByText('Password Protected')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Gallery Passcode'), {
+      target: { value: 'GUESS1' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open Gallery' }));
+
+    expect(
+      await screen.findByText(/Too many incorrect attempts/i),
+    ).toBeInTheDocument();
+  });
+
+  it('switches LoginPage to Set New Password on PASSWORD_RECOVERY and calls updateUser', async () => {
+    const db = createSeededDb(null);
+    const { triggerRecovery } = mockSupabaseAuth(db);
+    const repo = createInMemorySupabaseRepo(db);
+
+    renderWithApp(['/login'], repo);
+    expect(
+      await screen.findByRole('heading', { name: 'Sign in to your studio' }),
+    ).toBeInTheDocument();
+
+    act(() => {
+      triggerRecovery();
+    });
+
+    expect(
+      await screen.findByRole('heading', { name: 'Set new password' }),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'newsecurepass99' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Update Password' }));
+
+    await waitFor(() => {
+      expect(supabase.auth.updateUser).toHaveBeenCalledWith({
+        password: 'newsecurepass99',
+      });
+    });
+  });
+
+  it('paginates large folders with 120+ photos via Load More Photographs', async () => {
+    const db = createSeededDb('photog-1');
+    mockSupabaseAuth(db);
+    // Add 125 photos to f-rp-haldi (already has 6 -> 131 total)
+    for (let i = 0; i < 125; i++) {
+      db.photos.push({
+        id: `p-extra-${i}`,
+        weddingId: 'w-rahul-priya',
+        folderId: 'f-rp-haldi',
+        filename: `EXTRA_${String(i).padStart(3, '0')}.jpg`,
+        url: '/images/haldi-2.jpg',
+        sizeBytes: 10_000_000,
+        width: 1200,
+        height: 800,
+        uploadedAt: '2026-11-22T09:00:00Z',
+        selected: false,
+      });
+    }
+    const repo = createInMemorySupabaseRepo(db);
+
+    renderWithApp(['/dashboard/weddings/w-rahul-priya/folders/f-rp-haldi'], repo);
+    const loadMoreBtn = await screen.findByRole('button', {
+      name: 'Load More Photographs',
+    });
+    expect(loadMoreBtn).toBeInTheDocument();
+
+    fireEvent.click(loadMoreBtn);
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('button', { name: 'Load More Photographs' }),
+      ).not.toBeInTheDocument();
+    });
   });
 });

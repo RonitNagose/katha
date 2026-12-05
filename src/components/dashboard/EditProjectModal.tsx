@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
+import { Upload } from 'lucide-react';
 import { CURATED_COVERS } from '../../data/mockWeddings';
 import { useGalleryStore } from '../../context/GalleryStoreContext';
+import { isR2Enabled, uploadCoverToR2 } from '../../services/r2StorageService';
 import type { GalleryStatus, Wedding } from '../../types/gallery';
 import { Modal } from '../ui/Modal';
 
@@ -26,8 +28,27 @@ export const EditProjectModal: React.FC<EditProjectModalProps> = ({
   const [description, setDescription] = useState(wedding.description ?? '');
   const [coverImage, setCoverImage] = useState(wedding.coverImage);
   const [status, setStatus] = useState<GalleryStatus>(wedding.status);
+  const [isPublicShowcase, setIsPublicShowcase] = useState(
+    Boolean(wedding.isPublicShowcase),
+  );
   const [saving, setSaving] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
   const [error, setError] = useState('');
+
+  const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingCover(true);
+    setError('');
+    try {
+      const uploaded = await uploadCoverToR2(wedding.id, file);
+      setCoverImage(uploaded.publicUrl);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to upload cover to R2.');
+    } finally {
+      setUploadingCover(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,6 +72,7 @@ export const EditProjectModal: React.FC<EditProjectModalProps> = ({
         description: description.trim() || undefined,
         coverImage: coverImage.trim() || wedding.coverImage,
         status,
+        isPublicShowcase,
       });
       onSaved?.();
       onClose();
@@ -160,10 +182,43 @@ export const EditProjectModal: React.FC<EditProjectModalProps> = ({
           />
         </div>
 
+        <div className="p-3.5 border border-[#E5E5E5] rounded-sm flex items-center justify-between gap-4">
+          <div>
+            <p className="text-xs font-medium text-[#111111]">
+              Feature on Public Showcase
+            </p>
+            <p className="text-[11px] text-[#737373]">
+              Private client galleries stay hidden from `/` unless enabled here.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={isPublicShowcase}
+            onChange={(e) => setIsPublicShowcase(e.target.checked)}
+            aria-label="Feature on Public Showcase"
+            className="w-4 h-4 accent-[#111111]"
+          />
+        </div>
+
         <div>
-          <p className="text-[11px] tracking-[0.14em] uppercase text-[#737373] mb-2">
-            Cover Photograph
-          </p>
+          <div className="flex items-center justify-between mb-2">
+            <p className="text-[11px] tracking-[0.14em] uppercase text-[#737373]">
+              Cover Photograph
+            </p>
+            {isR2Enabled() && (
+              <label className="inline-flex items-center gap-1.5 text-xs text-[#111111] hover:underline cursor-pointer">
+                <Upload className="w-3.5 h-3.5" />
+                <span>{uploadingCover ? 'Uploading...' : 'Upload Cover to R2'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={uploadingCover}
+                  onChange={(e) => void handleCoverUpload(e)}
+                  className="hidden"
+                />
+              </label>
+            )}
+          </div>
           <div className="grid grid-cols-3 gap-2.5">
             {CURATED_COVERS.map((c) => (
               <button

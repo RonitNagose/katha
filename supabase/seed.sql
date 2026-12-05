@@ -44,7 +44,7 @@ begin
   -- Weddings
   insert into public.weddings (
     id, photographer_id, slug, couple_name, client_email, client_phone,
-    wedding_date, location, description, cover_image, status,
+    wedding_date, location, description, cover_image, status, is_public_showcase,
     password_protected, gallery_password_hash, expiry_date,
     selection_mode, overall_limit, allow_editing_after_submit, submission_status
   ) values
@@ -53,7 +53,7 @@ begin
     'rahul.priya@example.com', '+91 98201 44210',
     '2026-11-18', 'Rambagh Palace, Jaipur',
     'Three sunlit days of marigold blessings, hand-painted mehendi, twilight pheras under sandstone arches, and an unforgettable courtyard reception.',
-    '/images/wedding-1.jpg', 'active',
+    '/images/wedding-1.jpg', 'active', true,
     false, null, '2027-05-18',
     'both', 12, false, 'in_progress'
   ),
@@ -62,7 +62,7 @@ begin
     'aman.sneha@example.com', '+91 98114 78302',
     '2026-10-29', 'Taj Lake Palace, Udaipur',
     'An intimate lakeside celebration framed by white marble colonnades, quiet morning rituals, and candlelit family portraits.',
-    '/images/aman-sneha-cover.jpg', 'active',
+    '/images/aman-sneha-cover.jpg', 'active', true,
     true, crypt('SNEHA2026', gen_salt('bf')), '2027-04-29',
     'folder', 20, false, 'submitted'
   ),
@@ -71,7 +71,7 @@ begin
     'arjun.ananya@example.com', '+91 99002 61540',
     '2026-11-28', 'Alila Fort Bishangarh',
     'Editorial monochrome and fine-art documentary frames from a hilltop fort wedding steeped in timeless heritage and quiet emotion.',
-    '/images/arjun-ananya-cover.jpg', 'active',
+    '/images/arjun-ananya-cover.jpg', 'active', true,
     false, null, '2027-06-01',
     'overall', 10, true, 'not_started'
   );

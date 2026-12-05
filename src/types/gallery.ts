@@ -27,6 +27,7 @@ export interface Wedding {
   description?: string;
   coverImage: string;
   status: GalleryStatus;
+  isPublicShowcase?: boolean;
   passwordProtected: boolean;
   /** Never populated from DB reads; only passed transiently when setting a new password */
   galleryPassword?: string;
@@ -54,6 +55,10 @@ export interface Photo {
   folderId: string;
   filename: string;
   url: string;
+  /** Lightweight WebP thumbnail for grids */
+  thumbUrl?: string;
+  /** Optimized WebP display derivative for lightbox */
+  displayUrl?: string;
   /** File size in bytes */
   sizeBytes: number;
   width: number;
@@ -62,8 +67,10 @@ export interface Photo {
   /** Derived from photo_selections table (virtual collection, no file duplication) */
   selected: boolean;
   selectedAt?: string;
-  /** Optional R2 object key for future Cloudflare R2 integration */
+  /** R2 object keys for master & WebP derivatives */
   r2ObjectKey?: string;
+  r2ThumbKey?: string;
+  r2DisplayKey?: string;
 }
 
 export interface PhotoSelection {

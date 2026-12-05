@@ -170,9 +170,11 @@ export const GalleryGuard: React.FC<GalleryGuardProps> = ({ slug, children }) =>
         const res = await verifyCustomerPassword(slug, password);
         if (!res.ok) {
           setError(
-            res.code === 'INVALID_PASSWORD'
-              ? 'Incorrect password. Please verify with the couple or photographer.'
-              : 'Unable to unlock gallery.',
+            res.code === 'TOO_MANY_ATTEMPTS'
+              ? 'Too many incorrect attempts. Please wait 15 minutes before trying again.'
+              : res.code === 'INVALID_PASSWORD'
+                ? 'Incorrect password. Please verify with the couple or photographer.'
+                : 'Unable to unlock gallery.',
           );
         } else if (res.gallery) {
           setGalleryState(res.gallery);

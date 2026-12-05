@@ -5,10 +5,17 @@ import { PasswordInput } from '../../components/ui/PasswordInput';
 import { Wordmark } from '../../components/ui/Wordmark';
 import { useGalleryStore } from '../../context/GalleryStoreContext';
 
-type AuthMode = 'signin' | 'signup' | 'forgot';
+type AuthMode = 'signin' | 'signup' | 'forgot' | 'recovery';
 
 export const LoginPage: React.FC = () => {
-  const { isAuthenticated, signIn, signUp, resetPassword } = useGalleryStore();
+  const {
+    isAuthenticated,
+    passwordRecoveryPending,
+    signIn,
+    signUp,
+    resetPassword,
+    updateRecoveredPassword,
+  } = useGalleryStore();
   const navigate = useNavigate();
   const location = useLocation();
   const redirectTo =
@@ -25,17 +32,21 @@ export const LoginPage: React.FC = () => {
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
+    if (passwordRecoveryPending) {
+      setMode('recovery');
+      return;
+    }
     if (isAuthenticated) {
       navigate(redirectTo, { replace: true });
     }
-  }, [isAuthenticated, navigate, redirectTo]);
+  }, [isAuthenticated, navigate, passwordRecoveryPending, redirectTo]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setNotice('');
 
-    if (!email.trim() || !email.includes('@')) {
+    if (mode !== 'recovery' && (!email.trim() || !email.includes('@'))) {
       setError('Please enter a valid studio email address.');
       return;
     }
@@ -56,6 +67,16 @@ export const LoginPage: React.FC = () => {
 
       if (password.length < 6) {
         setError('Password must be at least 6 characters.');
+        return;
+      }
+
+      if (mode === 'recovery') {
+        const res = await updateRecoveredPassword(password);
+        if (res.error) {
+          setError(res.error);
+        } else {
+          navigate('/dashboard', { replace: true });
+        }
         return;
       }
 
@@ -115,14 +136,18 @@ export const LoginPage: React.FC = () => {
               ? 'Sign in to your studio'
               : mode === 'signup'
                 ? 'Create studio account'
-                : 'Reset password'}
+                : mode === 'recovery'
+                  ? 'Set new password'
+                  : 'Reset password'}
           </h1>
           <p className="mt-2 text-sm text-[#737373]">
             {mode === 'signin'
               ? 'Manage wedding collections, metadata, and client selections.'
               : mode === 'signup'
                 ? 'Set up your monochrome client delivery atelier.'
-                : 'Enter your email address to receive a recovery link.'}
+                : mode === 'recovery'
+                  ? 'Enter a new password for your photographer account.'
+                  : 'Enter your email address to receive a recovery link.'}
           </p>
 
           <form onSubmit={handleSubmit} className="mt-8 space-y-5">
@@ -162,22 +187,24 @@ export const LoginPage: React.FC = () => {
               </>
             )}
 
-            <div>
-              <label
-                htmlFor="login-email"
-                className="block text-[11px] tracking-[0.16em] uppercase text-[#737373] mb-2"
-              >
-                Email Address
-              </label>
-              <input
-                id="login-email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="photographer@studio.com"
-                className="w-full px-4 py-3 text-sm bg-white border border-[#E5E5E5] focus:border-[#111111] focus:outline-none rounded-sm"
-              />
-            </div>
+            {mode !== 'recovery' && (
+              <div>
+                <label
+                  htmlFor="login-email"
+                  className="block text-[11px] tracking-[0.16em] uppercase text-[#737373] mb-2"
+                >
+                  Email Address
+                </label>
+                <input
+                  id="login-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="photographer@studio.com"
+                  className="w-full px-4 py-3 text-sm bg-white border border-[#E5E5E5] focus:border-[#111111] focus:outline-none rounded-sm"
+                />
+              </div>
+            )}
 
             {mode !== 'forgot' && (
               <div>
@@ -246,7 +273,9 @@ export const LoginPage: React.FC = () => {
                     ? 'Sign In'
                     : mode === 'signup'
                       ? 'Create Account'
-                      : 'Send Recovery Link'}
+                      : mode === 'recovery'
+                        ? 'Update Password'
+                        : 'Send Recovery Link'}
               </span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>

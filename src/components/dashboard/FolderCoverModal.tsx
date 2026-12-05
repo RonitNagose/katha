@@ -1,5 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { Upload } from 'lucide-react';
 import { CURATED_COVERS } from '../../data/mockWeddings';
+import { isR2Enabled, uploadCoverToR2 } from '../../services/r2StorageService';
 import type { Folder, Photo } from '../../types/gallery';
 import { Modal } from '../ui/Modal';
 
@@ -18,7 +20,26 @@ export const FolderCoverModal: React.FC<FolderCoverModalProps> = ({
   folderPhotos,
   onSelectCover,
 }) => {
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState('');
+
   if (!folder) return null;
+
+  const handleUploadCover = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    setError('');
+    try {
+      const uploaded = await uploadCoverToR2(folder.weddingId, file);
+      onSelectCover(folder.id, uploaded.publicUrl);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to upload cover.');
+    } finally {
+      setUploading(false);
+    }
+  };
 
   const candidates = [
     ...folderPhotos.map((p) => ({ label: p.filename, url: p.url })),
@@ -35,6 +56,23 @@ export const FolderCoverModal: React.FC<FolderCoverModalProps> = ({
       subtitle="Choose an editorial cover frame from this album or studio presets."
       maxWidthClass="max-w-xl"
     >
+      {isR2Enabled() && (
+        <div className="mb-4 flex items-center justify-between pb-3 border-b border-[#E5E5E5]">
+          <span className="text-xs text-[#737373]">Upload custom folder cover</span>
+          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#111111] text-xs tracking-wider uppercase rounded-sm cursor-pointer hover:bg-[#F7F7F7]">
+            <Upload className="w-3.5 h-3.5" />
+            <span>{uploading ? 'Uploading...' : 'Upload to R2'}</span>
+            <input
+              type="file"
+              accept="image/*"
+              disabled={uploading}
+              onChange={(e) => void handleUploadCover(e)}
+              className="hidden"
+            />
+          </label>
+        </div>
+      )}
+      {error && <p className="mb-3 text-xs text-[#111111]">{error}</p>}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         {candidates.map((item) => {
           const isCurrent = folder.coverImage === item.url;

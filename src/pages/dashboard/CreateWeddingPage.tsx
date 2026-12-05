@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Upload } from 'lucide-react';
 import { DashboardLayout } from '../../components/dashboard/DashboardLayout';
 import { PasswordInput } from '../../components/ui/PasswordInput';
 import { useGalleryStore } from '../../context/GalleryStoreContext';
 import { CURATED_COVERS } from '../../data/mockWeddings';
+import { isR2Enabled, uploadCoverToR2 } from '../../services/r2StorageService';
 
 export const CreateWeddingPage: React.FC = () => {
-  const { createWedding } = useGalleryStore();
+  const { createWedding, updateWedding } = useGalleryStore();
   const navigate = useNavigate();
 
   const [coupleName, setCoupleName] = useState('');
@@ -17,6 +18,7 @@ export const CreateWeddingPage: React.FC = () => {
   const [location, setLocation] = useState('');
   const [description, setDescription] = useState('');
   const [coverImage, setCoverImage] = useState(CURATED_COVERS[0].url);
+  const [pendingCoverFile, setPendingCoverFile] = useState<File | null>(null);
   const [galleryPassword, setGalleryPassword] = useState('');
   const [expiryDate, setExpiryDate] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -56,6 +58,15 @@ export const CreateWeddingPage: React.FC = () => {
         galleryPassword,
         expiryDate,
       });
+
+      if (pendingCoverFile && isR2Enabled()) {
+        try {
+          const uploaded = await uploadCoverToR2(created.id, pendingCoverFile);
+          await updateWedding(created.id, { coverImage: uploaded.publicUrl });
+        } catch {
+          // Wedding created with fallback cover; photographer can retry in Edit Project
+        }
+      }
 
       navigate(`/dashboard/weddings/${created.id}`);
     } catch (err) {
@@ -219,9 +230,30 @@ export const CreateWeddingPage: React.FC = () => {
 
           {/* Cover Photo Picker */}
           <div className="space-y-3">
-            <span className="block text-[11px] tracking-[0.16em] uppercase text-[#737373]">
-              Cover Photograph
-            </span>
+            <div className="flex items-center justify-between">
+              <span className="block text-[11px] tracking-[0.16em] uppercase text-[#737373]">
+                Cover Photograph
+              </span>
+              {isR2Enabled() && (
+                <label className="inline-flex items-center gap-1.5 text-xs text-[#111111] hover:underline cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>
+                    {pendingCoverFile
+                      ? `Selected: ${pendingCoverFile.name}`
+                      : 'Upload Custom Cover to R2'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) setPendingCoverFile(f);
+                    }}
+                    className="hidden"
+                  />
+                </label>
+              )}
+            </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               {CURATED_COVERS.map((preset) => (
                 <button

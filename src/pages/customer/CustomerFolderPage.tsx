@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Heart, Lock } from 'lucide-react';
 import { CustomerLayout } from '../../components/gallery/CustomerLayout';
@@ -22,11 +22,15 @@ const CustomerFolderContent: React.FC<FolderInnerProps> = ({ ctx, folderId }) =>
   const { wedding, folderStats, totalSelected, applyServerCounts } = ctx;
   const { loadCustomerFolderPhotos, customerSetPhotoSelection } = useGalleryStore();
 
+  const PAGE_SIZE = 120;
   const [folderPhotos, setFolderPhotos] = useState<Photo[]>([]);
   const [loadingPhotos, setLoadingPhotos] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
   const [filter, setFilter] = useState<'all' | 'selected' | 'unselected'>('all');
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   const allFolders = folderStats.map((fs) => fs.folder);
   const folder = allFolders.find((f) => f.id === folderId);
@@ -39,9 +43,12 @@ const CustomerFolderContent: React.FC<FolderInnerProps> = ({ ctx, folderId }) =>
     }
     let active = true;
     setLoadingPhotos(true);
-    loadCustomerFolderPhotos(wedding.slug, wedding.id, folder.id)
+    loadCustomerFolderPhotos(wedding.slug, wedding.id, folder.id, PAGE_SIZE, 0)
       .then((list) => {
-        if (active) setFolderPhotos(list);
+        if (active) {
+          setFolderPhotos(list);
+          setHasMore(list.length === PAGE_SIZE);
+        }
       })
       .catch((err) => {
         if (active) {
@@ -59,6 +66,48 @@ const CustomerFolderContent: React.FC<FolderInnerProps> = ({ ctx, folderId }) =>
       active = false;
     };
   }, [folder, loadCustomerFolderPhotos, wedding.id, wedding.slug]);
+
+  const handleLoadMore = useCallback(async () => {
+    if (!folder || loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const next = await loadCustomerFolderPhotos(
+        wedding.slug,
+        wedding.id,
+        folder.id,
+        PAGE_SIZE,
+        folderPhotos.length,
+      );
+      setFolderPhotos((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        return [...prev, ...next.filter((p) => !seen.has(p.id))];
+      });
+      setHasMore(next.length === PAGE_SIZE);
+    } catch (err) {
+      setToast({
+        id: Date.now(),
+        text: err instanceof Error ? err.message : 'Unable to load more photos.',
+        tone: 'outline',
+      });
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [folder, folderPhotos.length, hasMore, loadCustomerFolderPhotos, loadingMore, wedding.id, wedding.slug]);
+
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || !hasMore || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          void handleLoadMore();
+        }
+      },
+      { rootMargin: '400px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [handleLoadMore, hasMore]);
 
   const displayedPhotos = useMemo(() => {
     if (filter === 'selected') return folderPhotos.filter((p) => p.selected);
@@ -373,6 +422,19 @@ const CustomerFolderContent: React.FC<FolderInnerProps> = ({ ctx, folderId }) =>
                 />
               </div>
             ))}
+          </div>
+        )}
+
+        {hasMore && !loadingPhotos && (
+          <div ref={sentinelRef} className="pt-10 pb-4 flex justify-center">
+            <button
+              type="button"
+              disabled={loadingMore}
+              onClick={() => void handleLoadMore()}
+              className="px-6 py-3 border border-[#111111] bg-white hover:bg-[#F7F7F7] text-xs tracking-[0.16em] uppercase rounded-sm disabled:opacity-50"
+            >
+              {loadingMore ? 'Loading Photographs...' : 'Load More Photographs'}
+            </button>
           </div>
         )}
       </section>

@@ -49,6 +49,7 @@ export interface Database {
           description: string | null;
           cover_image: string;
           status: GalleryStatus;
+          is_public_showcase: boolean;
           password_protected: boolean;
           gallery_password_hash: string | null;
           expiry_date: string | null;
@@ -72,6 +73,7 @@ export interface Database {
           description?: string | null;
           cover_image: string;
           status?: GalleryStatus;
+          is_public_showcase?: boolean;
           password_protected?: boolean;
           gallery_password_hash?: string | null;
           expiry_date?: string | null;
@@ -93,6 +95,7 @@ export interface Database {
           description?: string | null;
           cover_image?: string;
           status?: GalleryStatus;
+          is_public_showcase?: boolean;
           password_protected?: boolean;
           gallery_password_hash?: string | null;
           expiry_date?: string | null;
@@ -139,7 +142,11 @@ export interface Database {
           folder_id: string;
           filename: string;
           url: string;
+          thumb_url: string | null;
+          display_url: string | null;
           r2_object_key: string | null;
+          r2_thumb_key: string | null;
+          r2_display_key: string | null;
           size_bytes: number;
           width: number;
           height: number;
@@ -151,7 +158,11 @@ export interface Database {
           folder_id: string;
           filename: string;
           url: string;
+          thumb_url?: string | null;
+          display_url?: string | null;
           r2_object_key?: string | null;
+          r2_thumb_key?: string | null;
+          r2_display_key?: string | null;
           size_bytes: number;
           width: number;
           height: number;
@@ -160,7 +171,11 @@ export interface Database {
         Update: {
           filename?: string;
           url?: string;
+          thumb_url?: string | null;
+          display_url?: string | null;
           r2_object_key?: string | null;
+          r2_thumb_key?: string | null;
+          r2_display_key?: string | null;
           size_bytes?: number;
           width?: number;
           height?: number;

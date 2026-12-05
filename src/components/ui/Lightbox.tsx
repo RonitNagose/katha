@@ -145,7 +145,7 @@ export const Lightbox: React.FC<LightboxProps> = ({
 
         <div className="relative max-h-full max-w-full flex items-center justify-center">
           <img
-            src={photo.url}
+            src={photo.displayUrl || photo.url}
             alt={photo.filename}
             className="max-h-[78vh] max-w-[90vw] object-contain"
           />
