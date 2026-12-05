@@ -1,0 +1,74 @@
+import React from 'react';
+import { CURATED_COVERS } from '../../data/mockWeddings';
+import type { Folder, Photo } from '../../types/gallery';
+import { Modal } from '../ui/Modal';
+
+interface FolderCoverModalProps {
+  open: boolean;
+  onClose: () => void;
+  folder: Folder | null;
+  folderPhotos: Photo[];
+  onSelectCover: (folderId: string, url: string) => void;
+}
+
+export const FolderCoverModal: React.FC<FolderCoverModalProps> = ({
+  open,
+  onClose,
+  folder,
+  folderPhotos,
+  onSelectCover,
+}) => {
+  if (!folder) return null;
+
+  const candidates = [
+    ...folderPhotos.map((p) => ({ label: p.filename, url: p.url })),
+    ...CURATED_COVERS.filter(
+      (c) => !folderPhotos.some((p) => p.url === c.url),
+    ),
+  ];
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={`Cover Photo · ${folder.name}`}
+      subtitle="Choose an editorial cover frame from this album or studio presets."
+      maxWidthClass="max-w-xl"
+    >
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+        {candidates.map((item) => {
+          const isCurrent = folder.coverImage === item.url;
+          return (
+            <button
+              key={item.url}
+              type="button"
+              onClick={() => {
+                onSelectCover(folder.id, item.url);
+                onClose();
+              }}
+              className={`group text-left border rounded-sm overflow-hidden transition-colors ${
+                isCurrent ? 'border-[#111111]' : 'border-[#E5E5E5] hover:border-[#111111]'
+              }`}
+            >
+              <div className="aspect-[16/10] bg-[#F7F7F7] overflow-hidden">
+                <img
+                  src={item.url}
+                  alt={item.label}
+                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                />
+              </div>
+              <div className="px-2.5 py-1.5 flex items-center justify-between text-[10px]">
+                <span className="truncate text-[#737373]">{item.label}</span>
+                {isCurrent && (
+                  <span className="uppercase tracking-wider font-medium text-[#111111]">
+                    Current
+                  </span>
+                )}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </Modal>
+  );
+};

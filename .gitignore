@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Build output & TypeScript cache
+dist/
+*.tsbuildinfo
+
+# Local environment files (never commit secrets or local keys)
+.env
+.env.local
+.env.*.local
+
+# OS & editor files
+.DS_Store
+.vscode/
+.idea/
